@@ -29,7 +29,7 @@ const $ = id => document.getElementById(id);
 // =====================================================================
 const canvas = $('c');
 const isTouchDevice = ('ontouchstart' in window || navigator.maxTouchPoints > 0) && matchMedia('(pointer: coarse)').matches;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isTouchDevice, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isTouchDevice, powerPreference: 'high-performance', reversedDepthBuffer: true }); // reversed depth stops distant surfaces flickering; falls back by itself where unsupported
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -170,7 +170,8 @@ const sun = new THREE.DirectionalLight('#fff2d4', 2.25);
 sun.castShadow = true;
 sun.shadow.mapSize.set(isTouchDevice ? 1024 : 2048, isTouchDevice ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 1, far: 220 });
-sun.shadow.bias = -0.0007;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.035;
 scene.add(sun, sun.target);
 
 const rimLight = new THREE.DirectionalLight('#ffb5cf', 0.58);
@@ -396,7 +397,15 @@ for (let i = 0; i < AMB_N; i++) {
   ambVel.push({ vx: (Math.random() - 0.5) * 2, vy: -1 - Math.random() * 2, vz: (Math.random() - 0.5) * 2, phase: Math.random() * 6.28 });
 }
 ambGeo.setAttribute('position', new THREE.BufferAttribute(ambPos, 3));
-const ambMat = new THREE.PointsMaterial({ color: '#ffe599', size: 0.45, transparent: true, opacity: 0.0, depthWrite: false });
+// Soft round motes instead of hard square points
+const moteTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d'), r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,0.85)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+})();
+const ambMat = new THREE.PointsMaterial({ map: moteTex, color: '#ffe599', size: 0.45, transparent: true, opacity: 0.0, depthWrite: false });
 const ambPoints = new THREE.Points(ambGeo, ambMat);
 ambPoints.frustumCulled = false;
 scene.add(ambPoints);

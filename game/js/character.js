@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { getColorInfo } from './util.js';
+import { getHandGeo, getSplatGeo, getDuckGeo } from './sculpt.js';
 
-const sphereGeo = new THREE.SphereGeometry(1, 26, 18);
+const sphereGeo = new THREE.SphereGeometry(1, 32, 22);
 
 // Shared studio/sunset environment map applied ONLY to avatar clay/hat/crown materials
 // (keeps all 7 terrain biomes & The Void lighting completely unaffected!)
@@ -68,11 +69,11 @@ function getClayMaps() {
 
   clayBumpTex = new THREE.CanvasTexture(bc);
   clayBumpTex.wrapS = clayBumpTex.wrapT = THREE.RepeatWrapping;
-  clayBumpTex.repeat.set(2.5, 2.5);
+  clayBumpTex.repeat.set(3, 3);
 
   clayRoughTex = new THREE.CanvasTexture(rc);
   clayRoughTex.wrapS = clayRoughTex.wrapT = THREE.RepeatWrapping;
-  clayRoughTex.repeat.set(2.5, 2.5);
+  clayRoughTex.repeat.set(3, 3);
   return { bump: clayBumpTex, rough: clayRoughTex };
 }
 
@@ -137,31 +138,24 @@ const mouthInsideMat = new THREE.MeshStandardMaterial({ color: '#330c1f', roughn
 const tongueMat = clayMat('#ff6990', { clearcoat: 0.55, clearcoatRoughness: 0.22, emissiveIntensity: 0.14, bumpScale: 0.002, side: THREE.DoubleSide });
 const comicSparkMat = new THREE.MeshBasicMaterial({ color: '#ffe64d', side: THREE.DoubleSide });
 
+const EYE_R = 0.128;
+
 // Shared unified plump pear/teardrop bean torso+head geometry (zero snowman neck seam!)
 const BEAN_Z_SCALE = 0.93;
-const MOUTH_ORIGIN_Y = 0.365;
+// Cover-art silhouette: heavy low belly, gentle waist, tall domed head.
+// Total height and everything above y=0.69 are unchanged so all hats still sit correctly.
+const BEAN_PROFILE = [
+  [0.001, -0.56], [0.15, -0.545], [0.29, -0.49], [0.40, -0.39], [0.470, -0.25], [0.498, -0.09],
+  [0.482, 0.07], [0.435, 0.22], [0.390, 0.36], [0.364, 0.49], [0.355, 0.60], [0.342, 0.70],
+  [0.300, 0.795], [0.220, 0.868], [0.112, 0.910], [0.001, 0.922],
+];
+const MOUTH_ORIGIN_Y = 0.375;
 let sharedBeanGeo = null;
 let beanProfileSamples = null;
 
 function getBeanProfileSamples() {
   if (beanProfileSamples) return beanProfileSamples;
-  const pts = [
-    [0.001, -0.54],
-    [0.14, -0.525],
-    [0.27, -0.47],
-    [0.37, -0.37],
-    [0.44, -0.23],
-    [0.475, -0.07],
-    [0.47, 0.10],
-    [0.44, 0.27],
-    [0.40, 0.43],
-    [0.372, 0.57],
-    [0.348, 0.69],
-    [0.30, 0.79],
-    [0.22, 0.865],
-    [0.11, 0.908],
-    [0.001, 0.92],
-  ].map(([r, y]) => new THREE.Vector2(r, y));
+  const pts = BEAN_PROFILE.map(([r, y]) => new THREE.Vector2(r, y));
   const curve = new THREE.SplineCurve(pts);
   beanProfileSamples = curve.getPoints(64);
   return beanProfileSamples;
@@ -189,28 +183,19 @@ function getBeanFrontZ(x, y) {
 
 function getBeanBodyGeo() {
   if (sharedBeanGeo) return sharedBeanGeo;
-  const pts = [
-    [0.001, -0.54],
-    [0.14, -0.525],
-    [0.27, -0.47],
-    [0.37, -0.37],
-    [0.44, -0.23],
-    [0.475, -0.07],
-    [0.47, 0.10],
-    [0.44, 0.27],
-    [0.40, 0.43],
-    [0.372, 0.57],
-    [0.348, 0.69],
-    [0.30, 0.79],
-    [0.22, 0.865],
-    [0.11, 0.908],
-    [0.001, 0.92],
-  ].map(([r, y]) => new THREE.Vector2(r, y));
+  const pts = BEAN_PROFILE.map(([r, y]) => new THREE.Vector2(r, y));
   const curve = new THREE.SplineCurve(pts);
-  const sampled = curve.getPoints(36);
-  sharedBeanGeo = new THREE.LatheGeometry(sampled, 36);
+  const sampled = curve.getPoints(56);
+  sharedBeanGeo = new THREE.LatheGeometry(sampled, 48);
+  sharedBeanGeo.rotateY(Math.PI); // keep the lathe seam at the back, away from the face
   sharedBeanGeo.scale(1.0, 1.0, BEAN_Z_SCALE);
   sharedBeanGeo.computeVertexNormals();
+  // Weld shading across the seam
+  const nor = sharedBeanGeo.attributes.normal, row = sampled.length;
+  for (let k = 0; k < row; k++) {
+    const e = 48 * row + k, n = new THREE.Vector3(nor.getX(k) + nor.getX(e), nor.getY(k) + nor.getY(e), nor.getZ(k) + nor.getZ(e)).normalize();
+    nor.setXYZ(k, n.x, n.y, n.z); nor.setXYZ(e, n.x, n.y, n.z);
+  }
   return sharedBeanGeo;
 }
 
@@ -253,12 +238,26 @@ let sharedSmileTongueGeo = null;
 let sharedShockGeo = null;
 let sharedShockTongueGeo = null;
 
+// Wide open D-shaped laugh: nearly straight top lip, deep round jaw
+const SMILE_W = 0.196;
 function smileLipTop(u) {
-  return 0.026 + 0.018 * u * u;
+  return 0.030 + 0.022 * u * u;
 }
 function smileLipBot(u) {
-  const env = Math.pow(Math.max(0, 1 - u * u), 0.62);
-  return smileLipTop(u) - 0.148 * env;
+  const env = Math.pow(Math.max(0, 1 - u * u), 0.55);
+  return smileLipTop(u) - 0.192 * env;
+}
+
+// Rounded clay lip following the mouth outline, so the mouth reads as carved into the face
+let sharedLipGeo = null;
+function getLipGeo() {
+  if (sharedLipGeo) return sharedLipGeo;
+  const zO = getBeanFrontZ(0, MOUTH_ORIGIN_Y), pts = [];
+  const push = (u, y) => { const x = u * SMILE_W; pts.push(new THREE.Vector3(x, y, getBeanFrontZ(x, MOUTH_ORIGIN_Y + y) - zO + 0.004)); };
+  for (let i = 0; i < 20; i++) { const u = -Math.cos(i / 20 * Math.PI); push(u, smileLipTop(u)); }
+  for (let i = 0; i < 20; i++) { const u = Math.cos(i / 20 * Math.PI); push(u, smileLipBot(u)); }
+  sharedLipGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), 72, 0.0135, 8, true);
+  return sharedLipGeo;
 }
 
 function getSmileGeo() {
@@ -266,7 +265,7 @@ function getSmileGeo() {
   sharedSmileGeo = buildCurvedFacePatch(
     26, 12,
     (u, v) => {
-      const x = u * 0.168;
+      const x = u * SMILE_W;
       const yT = smileLipTop(u);
       const yB = smileLipBot(u);
       return [x, yB + (yT - yB) * v];
@@ -287,9 +286,9 @@ function getSmileTongueGeo() {
     (u, v) => {
       // Strictly tucked INSIDE the lower half of the dark smile cavity (never overflows the chin!)
       const uIn = u * 0.66;
-      const x = uIn * 0.168;
+      const x = uIn * SMILE_W;
       const yB = smileLipBot(uIn) + 0.007;
-      const lobe = Math.pow(Math.max(0, 1 - u * u), 0.65) * (0.056 + 0.006 * Math.cos(u * Math.PI * 1.6));
+      const lobe = Math.pow(Math.max(0, 1 - u * u), 0.65) * (0.076 + 0.008 * Math.cos(u * Math.PI * 1.6));
       const yT = Math.min(smileLipTop(uIn) - 0.022, yB + lobe);
       return [x, yB + (yT - yB) * v];
     },
@@ -331,25 +330,6 @@ function getShockTongueGeo() {
     (u, v) => 0.012 + Math.sin(v * Math.PI) * Math.sqrt(Math.max(0, 1 - u * u)) * 0.007,
   );
   return sharedShockTongueGeo;
-}
-
-// Shared sculpted glossy rubber-duck body lathe for the hero Duck hat!
-let sharedDuckBodyGeo = null;
-function getDuckBodyGeo() {
-  if (sharedDuckBodyGeo) return sharedDuckBodyGeo;
-  const pts = [
-    [0.001, -0.16],
-    [0.16, -0.15],
-    [0.25, -0.09],
-    [0.27, 0.01],
-    [0.22, 0.10],
-    [0.12, 0.15],
-    [0.001, 0.165],
-  ].map(([r, y]) => new THREE.Vector2(r, y));
-  sharedDuckBodyGeo = new THREE.LatheGeometry(pts, 24);
-  sharedDuckBodyGeo.scale(1.0, 1.0, 1.26);
-  sharedDuckBodyGeo.computeVertexNormals();
-  return sharedDuckBodyGeo;
 }
 
 // Procedural Scottish tartan plaid canvas texture for the Scottish Golf Hat!
@@ -457,19 +437,13 @@ function makeHat(type, color) {
     case 'duck': {
       const y = clayMat('#ffc91a', { clearcoat: 0.80, clearcoatRoughness: 0.14, emissive: '#ff9500', emissiveIntensity: 0.06, bumpScale: 0.005 });
       const orange = clayMat('#ff6914', { clearcoat: 0.75, clearcoatRoughness: 0.16, bumpScale: 0.004 });
-      add(getDuckBodyGeo(), y, 0, 0.10, -0.03);
-      const tail = add(new THREE.ConeGeometry(0.11, 0.22, 12), y, 0, 0.18, -0.34);
-      tail.rotation.x = -1.02; tail.scale.set(0.95, 1.0, 0.72);
+      add(getDuckGeo(), y);
+      // Two-part bill with a slightly open grin
+      add(sphereGeo, orange, 0, 0.362, 0.315).scale.set(0.098, 0.034, 0.100);
+      add(sphereGeo, orange, 0, 0.326, 0.295).scale.set(0.076, 0.026, 0.078);
       for (const s of [-1, 1]) {
-        const wing = add(sphereGeo, y, s * 0.255, 0.11, -0.05);
-        wing.scale.set(0.085, 0.11, 0.20); wing.rotation.set(0.15, -s * 0.12, -s * 0.28);
-      }
-      add(sphereGeo, y, 0, 0.32, 0.12).scale.set(0.195, 0.185, 0.195);
-      add(sphereGeo, orange, 0, 0.295, 0.325).scale.set(0.105, 0.048, 0.115);
-      add(sphereGeo, orange, 0, 0.265, 0.305).scale.set(0.085, 0.034, 0.09);
-      for (const s of [-1, 1]) {
-        add(sphereGeo, pupilMat, s * 0.105, 0.365, 0.265).scale.setScalar(0.036);
-        add(sphereGeo, sparkleMat, s * 0.105 + 0.011, 0.378, 0.296).scale.setScalar(0.013);
+        add(sphereGeo, pupilMat, s * 0.098, 0.428, 0.254).scale.setScalar(0.034);
+        add(sphereGeo, sparkleMat, s * 0.098 + 0.009, 0.441, 0.283).scale.setScalar(0.011);
       }
       break;
     }
@@ -1432,7 +1406,7 @@ function makeHat(type, color) {
 // Heights are relative to headAnchor (y = 0.85 inside body)
 const HAT_CROWN_Y = {
   none: 0.05,
-  duck: 0.58,
+  duck: 0.64,
   party: 0.74,
   propeller: 0.56,
   viking: 0.46,
@@ -1693,8 +1667,8 @@ function fillTubeGeo(posAttr, normAttr, segs, rad, p0, p1, p2, p3, radiusAt) {
 // =========================================================================
 // Curved Bendy Clay Leg (flares seamlessly out of the lower pear body!)
 // =========================================================================
-const LEG_SEGS = 8;
-const LEG_RAD = 10;
+const LEG_SEGS = 14;
+const LEG_RAD = 16;
 
 class BendyLeg {
   constructor(parent, side, bodyMat) {
@@ -1710,7 +1684,7 @@ class BendyLeg {
     parent.add(this.mesh);
 
     this.foot = new THREE.Mesh(sphereGeo, bodyMat);
-    this.foot.scale.set(0.115, 0.095, 0.145);
+    this.foot.scale.set(0.126, 0.108, 0.170);
     this.foot.castShadow = true;
     parent.add(this.foot);
 
@@ -1737,8 +1711,9 @@ class BendyLeg {
     _p3.set(fx, fy, fz);
 
     fillTubeGeo(this.posAttr, this.normAttr, LEG_SEGS, LEG_RAD, _p0, _p1, _p2, _p3, t => {
-      const hipFlare = 1 + Math.pow(1 - t, 2.6) * 0.42;
-      return THREE.MathUtils.lerp(0.118, 0.095, t) * hipFlare;
+      // Melts out of the belly, narrows at the shin, then swells into the foot
+      const hipFlare = 1 + Math.pow(1 - t, 2.2) * 0.62;
+      return (THREE.MathUtils.lerp(0.122, 0.090, Math.min(1, t * 1.35)) + 0.016 * Math.pow(t, 6)) * hipFlare;
     });
 
     this.foot.position.set(fx, fy, fz + 0.035);
@@ -1754,8 +1729,8 @@ class BendyLeg {
 // Stretchy Satin-Clay Arm — flared shoulder root + glossy mitt
 // + gooey splayed-finger clay splat & comic impact sparks when attached!
 // =========================================================================
-const ARM_SEGS = 22;
-const ARM_RAD = 14;
+const ARM_SEGS = 30;
+const ARM_RAD = 18;
 
 class StretchArm {
   constructor(scene, side, bodyMat, padMat) {
@@ -1790,87 +1765,25 @@ class StretchArm {
 
     // Seamless plump satin-clay mitt (+Z fingertips, +Y back of hand, -Y palm)
     this.hand = new THREE.Group();
-    const palm = new THREE.Mesh(sphereGeo, bodyMat);
-    palm.scale.set(0.132, 0.098, 0.148);
-    palm.castShadow = true;
-    this.bodyMeshes.push(palm);
-    this.hand.add(palm);
+    const mitt = new THREE.Mesh(getHandGeo(side), bodyMat);
+    mitt.castShadow = true;
+    this.bodyMeshes.push(mitt);
+    this.hand.add(mitt);
 
     const palmPad = new THREE.Mesh(sphereGeo, padMat);
-    palmPad.scale.set(0.088, 0.036, 0.092);
-    palmPad.position.set(0, -0.074, 0.01);
+    palmPad.scale.set(0.074, 0.020, 0.074);
+    palmPad.position.set(0, -0.062, 0.022);
     this.padMeshes.push(palmPad);
     this.hand.add(palmPad);
-
-    for (let f = -1; f <= 1; f++) {
-      const fin = new THREE.Mesh(sphereGeo, bodyMat);
-      fin.scale.set(0.046, 0.044, 0.096);
-      fin.position.set(f * 0.064, -0.016, 0.128 - Math.abs(f) * 0.014);
-      fin.rotation.x = 0.22;
-      fin.castShadow = true;
-      this.bodyMeshes.push(fin);
-      this.hand.add(fin);
-    }
-
-    const thumb = new THREE.Mesh(sphereGeo, bodyMat);
-    thumb.scale.set(0.05, 0.046, 0.086);
-    thumb.position.set(side * 0.11, -0.014, 0.036);
-    thumb.rotation.y = side * 0.55;
-    thumb.castShadow = true;
-    this.bodyMeshes.push(thumb);
-    this.hand.add(thumb);
     scene.add(this.hand);
 
     // Cover-art gooey splayed-finger clay splat + splash droplets + comic yellow impact spikes!
     this.splatDisc = new THREE.Group();
-    const splatPalm = new THREE.Mesh(sphereGeo, bodyMat);
-    splatPalm.scale.set(0.42, 0.36, 0.085);
-    this.bodyMeshes.push(splatPalm);
-    this.splatDisc.add(splatPalm);
-
-    // 5 wide-spread splayed fingers with tapered stems, bulbous flattened tips & gooey webbing!
-    const fingerAngles = [-1.22, -0.58, 0.0, 0.58, 1.28];
-    const fingerLens = [0.36, 0.48, 0.54, 0.47, 0.34];
-    for (let f = 0; f < fingerAngles.length; f++) {
-      const a = fingerAngles[f];
-      const len = fingerLens[f];
-      const sinA = Math.sin(a), cosA = Math.cos(a);
-      const stem = new THREE.Mesh(sphereGeo, bodyMat);
-      stem.scale.set(0.11, len * 0.65, 0.072);
-      stem.position.set(sinA * (len * 0.68), cosA * (len * 0.68), 0);
-      stem.rotation.z = -a;
-      this.bodyMeshes.push(stem);
-      this.splatDisc.add(stem);
-
-      const tipBulb = new THREE.Mesh(sphereGeo, bodyMat);
-      tipBulb.scale.set(0.135, 0.145, 0.068);
-      tipBulb.position.set(sinA * (len * 1.05), cosA * (len * 1.05), 0);
-      tipBulb.rotation.z = -a;
-      this.bodyMeshes.push(tipBulb);
-      this.splatDisc.add(tipBulb);
-
-      // Webbed clay fillet between adjacent fingers
-      if (f < fingerAngles.length - 1) {
-        const midA = (a + fingerAngles[f + 1]) * 0.5;
-        const web = new THREE.Mesh(sphereGeo, bodyMat);
-        web.scale.set(0.14, 0.16, 0.052);
-        web.position.set(Math.sin(midA) * 0.34, Math.cos(midA) * 0.34, -0.01);
-        web.rotation.z = -midA;
-        this.bodyMeshes.push(web);
-        this.splatDisc.add(web);
-      }
-    }
-
-    // Little gooey clay splash droplets flung outside the splayed hand!
-    const drops = [[-0.64, 0.44, 0.075], [0.66, 0.38, 0.068], [0.12, 0.78, 0.065], [-0.36, -0.44, 0.07], [0.44, -0.38, 0.06]];
-    for (const [dx, dy, dr] of drops) {
-      const drp = new THREE.Mesh(sphereGeo, bodyMat);
-      drp.scale.set(dr * 1.15, dr * 0.9, 0.055);
-      drp.position.set(dx, dy, 0.01);
-      drp.rotation.z = Math.atan2(dy, dx);
-      this.bodyMeshes.push(drp);
-      this.splatDisc.add(drp);
-    }
+    const splat = new THREE.Mesh(getSplatGeo(), bodyMat);
+    splat.scale.setScalar(0.84);
+    splat.castShadow = true;
+    this.bodyMeshes.push(splat);
+    this.splatDisc.add(splat);
 
     // Sharp yellow comic impact spark bolts (like the cover art!)
     this.comicSparks = new THREE.Group();
@@ -1878,7 +1791,7 @@ class StretchArm {
     for (let k = 0; k < 5; k++) {
       const a = -1.6 + k * 0.78;
       const bolt = new THREE.Mesh(boltGeo, comicSparkMat);
-      bolt.position.set(Math.sin(a) * 0.78, Math.cos(a) * 0.78, 0.06);
+      bolt.position.set(Math.sin(a) * 0.86, Math.cos(a) * 0.86, 0.06);
       bolt.rotation.z = -a;
       this.sparkMeshes.push(bolt);
       this.comicSparks.add(bolt);
@@ -1886,7 +1799,7 @@ class StretchArm {
     this.splatDisc.add(this.comicSparks);
 
     const glowRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.52, 0.64, 24),
+      new THREE.RingGeometry(0.88, 0.93, 40),
       new THREE.MeshBasicMaterial({ color: '#ffe57f', side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false }),
     );
     glowRing.position.z = 0.04;
@@ -2014,7 +1927,7 @@ class StretchArm {
       const rEnd = THREE.MathUtils.lerp(baseR, endCapR, t);
       let r = rEnd * THREE.MathUtils.lerp(1.0, midThin, pinch * 0.85);
       // Seamless flared clay shoulder root in 3rd-person!
-      if (!isFirstPerson) r *= 1 + Math.pow(1 - t, 3.6) * 0.48;
+      if (!isFirstPerson) r *= 1 + Math.pow(1 - t, 3.0) * 0.72;
       if (state === 'idle') r *= 1 + Math.sin(t * Math.PI) * 0.10;
       else r *= 1 + Math.sin(t * 14 - time * 18) * 0.04 * Math.min(1, Math.abs(this.wobble) * 0.1 + 0.25);
       return r;
@@ -2380,27 +2293,28 @@ export class Avatar {
     this.eyes = [];
     for (const s of [-1, 1]) {
       const socket = new THREE.Group();
-      const ex = s * 0.152, ey = 0.565;
-      socket.position.set(ex, ey, getBeanFrontZ(ex, ey) - 0.012);
-      socket.rotation.y = s * 0.22;
+      const ex = s * 0.158, ey = 0.602;
+      socket.position.set(ex, ey, getBeanFrontZ(ex, ey) + 0.010);
+      socket.rotation.y = s * 0.20;
 
       const sclera = new THREE.Mesh(sphereGeo, whiteEyeMat);
-      sclera.scale.set(0.136, 0.148, 0.095);
+      sclera.scale.set(EYE_R, EYE_R * 1.04, EYE_R * 0.94);
+      sclera.castShadow = true;
       socket.add(sclera);
 
       const pupilGroup = new THREE.Group();
       const pupil = new THREE.Mesh(sphereGeo, pupilMat);
-      pupil.scale.set(0.068, 0.074, 0.044);
+      pupil.scale.set(0.046, 0.049, 0.026);
       pupilGroup.add(pupil);
       // Crisp primary + secondary specular catchlight sparkles
       const sp1 = new THREE.Mesh(sphereGeo, sparkleMat);
-      sp1.scale.setScalar(0.023);
-      sp1.position.set(-0.021, 0.025, 0.039);
+      sp1.scale.setScalar(0.0135);
+      sp1.position.set(-0.015, 0.018, 0.021);
       const sp2 = new THREE.Mesh(sphereGeo, sparkleMat);
-      sp2.scale.setScalar(0.010);
-      sp2.position.set(0.020, -0.021, 0.040);
+      sp2.scale.setScalar(0.006);
+      sp2.position.set(0.014, -0.015, 0.022);
       pupilGroup.add(sp1, sp2);
-      pupilGroup.position.set(0, 0, 0.074);
+      pupilGroup.position.set(0, 0, EYE_R * 0.9);
       socket.add(pupilGroup);
 
       this.body.add(socket);
@@ -2414,7 +2328,8 @@ export class Avatar {
     this.smileGroup = new THREE.Group();
     const smileCavity = new THREE.Mesh(getSmileGeo(), mouthInsideMat);
     const smileTongue = new THREE.Mesh(getSmileTongueGeo(), tongueMat);
-    this.smileGroup.add(smileCavity, smileTongue);
+    const lip = new THREE.Mesh(getLipGeo(), mainClay);
+    this.smileGroup.add(smileCavity, smileTongue, lip);
     this.mouthGroup.add(this.smileGroup);
 
     this.shockMouth = new THREE.Group();
@@ -2652,9 +2567,10 @@ export class Avatar {
 
       // Pupils smoothly follow the closest other player (or center calmly if alone)!
       const trackK = 1 - Math.exp(-13 * dt);
-      const maxOffX = 0.044, maxOffY = 0.048;
+      const maxOffX = 0.062, maxOffY = 0.062;
       for (const e of this.eyes) {
-        let goalX = 0, goalY = 0;
+        // Resting gaze is a touch wonky, like the cover art
+        let goalX = e.side < 0 ? 0.018 : -0.004, goalY = e.side < 0 ? 0.026 : -0.012;
         if (lookTarget) {
           this.tmp.copy(lookTarget);
           e.socket.worldToLocal(this.tmp);
@@ -2664,8 +2580,8 @@ export class Avatar {
             const dyLocal = this.tmp.y / len;
             const dz = this.tmp.z / len;
             if (dz >= 0.08) {
-              goalX = dx * 0.064;
-              goalY = dyLocal * 0.064;
+              goalX = dx * 0.080;
+              goalY = dyLocal * 0.080;
             } else {
               // Target is beside/behind -> cheeky side-eye glance toward their side!
               const sideL = Math.hypot(dx, dyLocal) || 1;
@@ -2679,8 +2595,9 @@ export class Avatar {
         e.off.x += (goalX - e.off.x) * trackK;
         e.off.y += (goalY - e.off.y) * trackK;
         // Hug the sclera ellipsoid curvature seamlessly so pupil + catchlights never float or sink
-        const zCurve = Math.sqrt(Math.max(0.24, 1 - (e.off.x / 0.136) ** 2 - (e.off.y / 0.148) ** 2)) * 0.072;
+        const zCurve = Math.sqrt(Math.max(0.2, 1 - (e.off.x / EYE_R) ** 2 - (e.off.y / (EYE_R * 1.04)) ** 2)) * EYE_R * 0.94 - 0.008;
         e.pupilGroup.position.set(e.off.x, e.off.y, zCurve);
+        e.pupilGroup.rotation.set(-e.off.y / EYE_R, e.off.x / EYE_R, 0);
         e.socket.scale.setScalar(isFalling ? 1.10 : 1.0);
       }
 

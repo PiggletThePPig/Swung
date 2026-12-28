@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BIOMES, getBiomeForZ } from './biomes.js';
+import { getTurfGeo, getCliffGeo, getRockGeo, getRockCapGeo, getTuftGeo, getFlowerGeo, isSharedTerrainGeo } from './terrain.js';
 import {
   populateTagArena, populateChallengeCourse, populateHideSeekArena, getChallengeVoidY,
   TAG_VOID_Y, HNS_VOID_Y, CHALLENGE_STAGES,
@@ -256,37 +257,11 @@ function getCheckerTexture() {
   return checkerTex;
 }
 
-// Prebuilt pool of sculpted low-poly rock geometries (shared across all chunks — zero memory bloat!)
-const BOULDER_VARIANTS = [];
-function initRockGeos() {
-  if (BOULDER_VARIANTS.length) return;
-  for (let v = 0; v < 6; v++) {
-    const rnd = mulberry32(9001 + v * 1337);
-    const geo = new THREE.IcosahedronGeometry(1, 1);
-    const pos = geo.attributes.position;
-    const disp = new Map();
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-      const key = `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
-      let s = disp.get(key);
-      if (s === undefined) {
-        s = 0.84 + rnd() * 0.30;
-        disp.set(key, s);
-      }
-      pos.setXYZ(i, x * s, y * s, z * s);
-    }
-    geo.computeVertexNormals();
-    BOULDER_VARIANTS.push(geo);
-  }
-}
-function getBoulderGeo(idx) { initRockGeos(); return BOULDER_VARIANTS[Math.abs(idx) % BOULDER_VARIANTS.length]; }
-
 const sharedBoxGeo = new THREE.BoxGeometry(1, 1, 1);
 const sharedArrowGeo = new THREE.ConeGeometry(0.75, 1.3, 4);
 const sharedDotGeo = new THREE.SphereGeometry(0.24, 8, 6);
 const sharedTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 2.8, 7);
 const sharedCrownGeo = new THREE.IcosahedronGeometry(1, 1);
-const sharedBladeGeo = new THREE.ConeGeometry(0.18, 0.9, 4);
 const sharedVineGeo = new THREE.CylinderGeometry(0.05, 0.03, 1, 5);
 const sharedPlateauGeo = new THREE.CylinderGeometry(1.0, 0.92, 1.0, 7);
 const sharedCliffPillarGeo = new THREE.CylinderGeometry(0.95, 0.32, 1.0, 6);
@@ -299,14 +274,13 @@ const sharedCloudBankGeo = new THREE.SphereGeometry(1, 12, 9);
 
 const SHARED_GEOS = new Set([
   sharedBoxGeo, sharedArrowGeo, sharedDotGeo, sharedTrunkGeo, sharedCrownGeo,
-  sharedBladeGeo, sharedVineGeo, sharedPlateauGeo, sharedCliffPillarGeo,
+  sharedVineGeo, sharedPlateauGeo, sharedCliffPillarGeo,
   sharedCrystalGeo, sharedLanternGeo, sharedClockGeo, sharedClockRimGeo, sharedCloudBankGeo,
 ]);
 
 const bouncyArrowMat = new THREE.MeshStandardMaterial({ color: '#fff8e7', emissive: '#ff5ea8', emissiveIntensity: 0.75 });
 const trunkMat = new THREE.MeshStandardMaterial({ color: '#8f5942', roughness: 0.84, flatShading: true });
 const woodMat = new THREE.MeshStandardMaterial({ color: '#9c6844', emissive: '#3d2210', emissiveIntensity: 0.10, roughness: 0.82 });
-const grassTuftMat = new THREE.MeshStandardMaterial({ color: '#e68835', emissive: '#c9621a', emissiveIntensity: 0.08, roughness: 0.78, flatShading: true });
 const vineMat = new THREE.MeshStandardMaterial({ color: '#8ba854', roughness: 0.85 });
 const warmLanternMat = new THREE.MeshStandardMaterial({ color: '#ffe599', emissive: '#ffaa33', emissiveIntensity: 0.85, roughness: 0.4 });
 const brassMat = new THREE.MeshStandardMaterial({ color: '#e5bc66', emissive: '#8f651d', emissiveIntensity: 0.16, roughness: 0.38, metalness: 0.35 });
@@ -336,9 +310,18 @@ function getBiomeMats(biome) {
     const c = new THREE.Color(hex);
     return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: emInt, roughness: rough, metalness: 0.02, flatShading: flat });
   };
+  const tinted = mat => { mat.vertexColors = true; return mat; };
   const m = {
     rocks: biome.rocks.map(h => mk(h, 0.76, biome.rockEmissive, true)),
     altRocks: biome.altRocks.map(h => mk(h, 0.72, biome.rockEmissive + 0.04, true)),
+    // Vertex-tinted versions for the sculpted terrain.js shapes
+    stone: biome.rocks.map(h => tinted(mk(h, 0.82, biome.rockEmissive, true))),
+    altStone: biome.altRocks.map(h => tinted(mk(h, 0.80, biome.rockEmissive + 0.04, true))),
+    moverStone: (biome.moverRocks || biome.altRocks).map(h => tinted(mk(h, 0.76, biome.rockEmissive + 0.04, true))),
+    turf1: tinted(mk(biome.capPrimary, 0.80, biome.rockEmissive * 0.9, true)),
+    turf2: tinted(mk(biome.capSecondary, 0.80, biome.rockEmissive * 0.9, true)),
+    ruin: mk(biome.ruin || biome.capSecondary, 0.78, biome.rockEmissive * 0.9, true),
+    path: mk(biome.path || biome.rocks[1], 0.90, biome.rockEmissive, true),
     cap1: mk(biome.capPrimary, 0.66, biome.rockEmissive * 0.9, true),
     cap2: mk(biome.capSecondary, 0.66, biome.rockEmissive * 0.9, true),
     foliage1: mk(biome.foliage1, 0.68, 0.14, true),
@@ -377,29 +360,87 @@ function buildBiomeTree(biome, bm, scale = 1, seed = 1) {
     }
     return g;
   }
-  const trunk = new THREE.Mesh(sharedTrunkGeo, trunkMat);
-  trunk.position.y = 1.3 * scale;
-  trunk.rotation.z = Math.sin(seed * 2.1) * 0.1;
-  trunk.scale.setScalar(scale);
-  trunk.castShadow = true;
-  g.add(trunk);
+  const limb = (x, y, z, sx, sy, rx, rz) => {
+    const t = new THREE.Mesh(sharedTrunkGeo, trunkMat);
+    t.position.set(x * scale, y * scale, z * scale);
+    t.scale.set(sx * scale, sy * scale, sx * scale);
+    t.rotation.set(rx, 0, rz);
+    t.castShadow = true;
+    g.add(t);
+  };
+  limb(0, 1.1, 0, 1.05, 0.88, 0, Math.sin(seed * 2.1) * 0.08);
+  limb(0.42, 2.25, 0.1, 0.55, 0.52, 0.12, -0.72);
+  limb(-0.40, 2.35, -0.1, 0.5, 0.5, -0.12, 0.70);
 
+  // Broad faceted canopy: one big crown with shoulders tucked underneath
   const puffs = [
-    [0, 3.2, 0, 1.30, bm.foliage1],
-    [0.82, 2.7, 0.30, 0.90, bm.foliage2],
-    [-0.76, 2.8, -0.26, 0.94, bm.foliage1],
-    [0.12, 3.95, -0.20, 0.82, bm.foliage1],
+    [0, 4.0, 0, 1.45, bm.foliage1],
+    [1.12, 3.15, 0.25, 1.02, bm.foliage2],
+    [-1.10, 3.25, -0.22, 1.06, bm.foliage1],
+    [0.15, 3.10, 0.95, 0.88, bm.foliage1],
+    [-0.10, 3.15, -0.98, 0.90, bm.foliage2],
   ];
   for (let i = 0; i < puffs.length; i++) {
     const [px, py, pz, r, m] = puffs[i];
     const p = new THREE.Mesh(sharedCrownGeo, m);
     p.position.set(px * scale, py * scale, pz * scale);
-    p.scale.setScalar(r * scale);
+    p.scale.set(r * scale, r * 0.86 * scale, r * scale);
     p.rotation.set(seed + i, seed * 0.7 + i, 0);
     p.castShadow = true;
     g.add(p);
   }
   return g;
+}
+
+// Biome ground cover. Purely decorative, so it stays low and never looks like a hold.
+const GROUND_COVER = {
+  canyon: { tuft: ['#48b9a2', '#3aa694', '#66cbb0'], flower: ['#fff6ea', '#ffe27a', '#ffb3c4'], path: true },
+  twilight: { tuft: ['#ff7fcb', '#4fe3ee', '#b06be0'], flower: ['#8dfcff', '#ffc2f0'] },
+  city: { tuft: ['#5fc0a0', '#86d6ae', '#4eae98'], flower: ['#ffffff', '#ffd987', '#ff9fb0'], path: true },
+  storm: { tuft: ['#4f8f56', '#3f7a52', '#6b9a5c'], flower: [] },
+  temples: { tuft: ['#7da04c', '#a3a652', '#c98a45'], flower: ['#ffcf8a', '#ff9a6b'], path: true },
+  beyond: { tuft: ['#a6f2f5', '#f3b6e4', '#c9c0ff'], flower: ['#ffffff', '#bff8ff'] },
+};
+function scatterGroundCover(g, rx, rz, topY, variant, biome, rnd, big) {
+  const kit = GROUND_COVER[biome.id];
+  if (!kit) return;
+  const deco = g.userData.deco || (g.userData.deco = []);
+  const size = big ? 1.7 : 1;
+  const count = Math.min(big ? 22 : 26, Math.round(rx * rz * (big ? 0.16 : 0.75)) + 3);
+  const onPath = z => kit.path && rx >= 3.4 && variant % 2 === 0 && Math.abs(z / rz) < 0.20;
+  for (let i = 0; i < count; i++) {
+    // Clumps gather toward the rim, leaving the middle clear for landing
+    const a = rnd() * Math.PI * 2, k = 0.50 + 0.42 * Math.sqrt(rnd());
+    const x = Math.cos(a) * rx * k, z = Math.sin(a) * rz * k;
+    if (onPath(z)) continue;
+    const roll = rnd();
+    if (roll < 0.70 || !kit.flower.length) {
+      deco.push({ t: 'tuft', x, y: topY - 0.03, z, s: (0.42 + rnd() * 0.42) * size, r: rnd() * 6.28, c: kit.tuft[Math.floor(rnd() * kit.tuft.length)] });
+    } else if (roll < 0.90) {
+      deco.push({ t: 'flower', x, y: topY, z, s: (0.34 + rnd() * 0.16) * size, r: rnd() * 6.28, c: kit.flower[Math.floor(rnd() * kit.flower.length)] });
+    } else {
+      deco.push({ t: 'rock', x, y: topY + 0.05, z, s: (0.20 + rnd() * 0.22) * size, r: rnd() * 6.28, c: biome.rocks[Math.floor(rnd() * biome.rocks.length)] });
+    }
+  }
+}
+const decoGrassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide });
+decoGrassMat.onBeforeCompile = sh => {
+  // Light both faces of a blade from above instead of flipping the back face dark
+  sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal = normalize(vNormal);');
+};
+const decoRockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, flatShading: true });
+
+// Worn dirt track: an irregular strip lying just above the turf
+let pathGeo = null;
+function getPathGeo() {
+  if (pathGeo) return pathGeo;
+  const shape = new THREE.Shape(), N = 14, edge = (t, s) => [t * 1.76 - 0.88, s * (0.105 + 0.028 * Math.sin(t * 17 + s)) + 0.07 * Math.sin(t * 7)];
+  for (let i = 0; i <= N; i++) { const [x, y] = edge(i / N, 1); if (i) shape.lineTo(x, y); else shape.moveTo(x, y); }
+  for (let i = N; i >= 0; i--) shape.lineTo(...edge(i / N, -1));
+  pathGeo = new THREE.ShapeGeometry(shape);
+  pathGeo.rotateX(-Math.PI / 2);
+  SHARED_GEOS.add(pathGeo);
+  return pathGeo;
 }
 
 // Curved segmented stone arch (or temple torii gate in The Temples!)
@@ -436,56 +477,37 @@ function buildBiomeArch(biome, span, height, thickness, matA, matB) {
 // Sculpted terraced floating cliff rock mass (adapted per biome!)
 function buildTerracedRockMass(g, rx, ry, rz, variant, biome, bm, rockMat, capStyle, hasDetail, hasArch, isBigScenic) {
   const rnd = mulberry32(4100 + variant * 733 + Math.round(rx * 17));
-  const capMat = capStyle === 'alt' ? bm.cap2 : bm.cap1;
-
   const slabH = Math.max(0.85, ry * 0.36);
   const slabY = ry * 0.32;
-  if (capStyle && capStyle !== 'none') {
-    const slab = new THREE.Mesh(sharedPlateauGeo, capMat);
-    slab.position.set(0, slabY, 0);
-    slab.scale.set(rx * 1.03, slabH, rz * 1.03);
-    slab.rotation.y = variant * 0.9;
-    slab.castShadow = !isBigScenic; slab.receiveShadow = true;
-    g.add(slab);
+  const stone = bm.stone[bm.rocks.indexOf(rockMat)] || bm.altStone[bm.altRocks.indexOf(rockMat)] || bm.stone[0];
+  const hasTurf = capStyle && capStyle !== 'none';
+  const b = getTerracedBounds(0, 0, 0, rx, ry, rz);
 
-    const step = new THREE.Mesh(sharedPlateauGeo, capMat);
-    const sgn = variant % 2 === 0 ? 1 : -1;
-    step.position.set(sgn * rx * 0.34, slabY - slabH * 0.35, (rnd() - 0.5) * rz * 0.35);
-    step.scale.set(rx * 0.66, slabH * 0.85, rz * 0.66);
-    step.rotation.y = variant * 1.4;
-    g.add(step);
-  }
+  const turf = new THREE.Mesh(getTurfGeo(variant), hasTurf ? (capStyle === 'alt' ? bm.turf2 : bm.turf1) : stone);
+  turf.position.y = slabY;
+  turf.scale.set(b.slabRx, slabH, b.slabRz);
+  turf.castShadow = !isBigScenic; turf.receiveShadow = true;
+  g.add(turf);
 
-  // Asymmetric multi-column faceted cliff base (ZERO upside-down strawberries!)
-  const chunkCount = isBigScenic ? 5 : 4;
-  for (let i = 0; i < chunkCount; i++) {
-    const ang = (i / chunkCount) * Math.PI * 2 + variant * 0.7;
-    const radial = i === 0 ? 0.08 : (0.34 + rnd() * 0.24);
-    const cx = Math.cos(ang) * rx * radial;
-    const cz = Math.sin(ang) * rz * radial;
-    const w = rx * (i === 0 ? 0.78 : 0.42 + rnd() * 0.24);
-    const d = rz * (i === 0 ? 0.78 : 0.42 + rnd() * 0.24);
-    const h = ry * (i === 0 ? 1.40 : 0.70 + rnd() * 0.56);
-    const isPillar = i % 2 === 0;
-    const crag = new THREE.Mesh(isPillar ? sharedCliffPillarGeo : getBoulderGeo(variant + i), rockMat);
-    crag.position.set(cx, slabY - slabH * 0.35 - h * 0.48, cz);
-    crag.scale.set(w, isPillar ? h : h * 0.50, d);
-    crag.rotation.set((rnd() - 0.5) * 0.16, rnd() * Math.PI, (rnd() - 0.5) * 0.16);
-    crag.castShadow = !isBigScenic; crag.receiveShadow = true;
-    g.add(crag);
-  }
+  const cliff = new THREE.Mesh(getCliffGeo(variant + Math.round(rx * 3)), stone);
+  cliff.position.y = b.underCy;
+  cliff.scale.set(b.underRx, b.underRy, b.underRz);
+  cliff.castShadow = !isBigScenic; cliff.receiveShadow = true;
+  g.add(cliff);
 
   const topY = slabY + slabH * 0.5;
-
-  // Biome-specific signature details perched on/under the stone hold!
-  if (biome.id === 'canyon' && capStyle === 'main') {
-    for (let t = 0; t < 2; t++) {
-      const blade = new THREE.Mesh(sharedBladeGeo, grassTuftMat);
-      blade.position.set((t === 0 ? -0.32 : 0.36) * rx, topY + 0.3, (t === 0 ? 0.2 : -0.25) * rz);
-      blade.rotation.z = (t === 0 ? -0.24 : 0.24);
-      g.add(blade);
+  if (hasTurf) {
+    scatterGroundCover(g, rx, rz, topY, variant, biome, rnd, isBigScenic);
+    if (GROUND_COVER[biome.id]?.path && rx >= 3.4 && variant % 2 === 0) {
+      const track = new THREE.Mesh(getPathGeo(), bm.path);
+      track.position.y = topY + 0.02;
+      track.scale.set(rx, 1, rz);
+      track.receiveShadow = true;
+      g.add(track);
     }
   }
+
+  // Biome-specific signature details perched on/under the stone hold!
   if (biome.id === 'storm' && (hasDetail || isBigScenic)) {
     // Hanging warm amber storm lantern beneath dark mossy monolith!
     const rope = new THREE.Mesh(sharedVineGeo, woodMat);
@@ -539,7 +561,7 @@ function buildTerracedRockMass(g, rx, ry, rz, variant, biome, bm, rockMat, capSt
   }
 
   if (hasArch && biome.id !== 'void') {
-    const archMat = biome.id === 'temples' ? bm.cap2 : (capStyle === 'alt' ? rockMat : bm.cap2);
+    const archMat = biome.id === 'temples' ? bm.cap2 : bm.ruin;
     const span = Math.min(8.0, rx * 0.72);
     const arch = buildBiomeArch(biome, span, span * 0.74, Math.max(0.85, span * 0.16), archMat, bm.foliage1);
     arch.position.set(-rx * 0.1, topY - 0.15, rz * 0.1);
@@ -590,7 +612,7 @@ function buildScenicLandmark(sc, biome, bm) {
     // 3. Rooftop architectural cornice trim & pastel spire
     const trim = new THREE.Mesh(sharedBoxGeo, bm.cap2);
     trim.scale.set(sc.rx * 1.24, 1.6, sc.rz * 1.24);
-    trim.position.y = d.topY + 0.4;
+    trim.position.y = d.topY - 0.8; // flush with the walkable roof
     g.add(trim);
     const spire = new THREE.Mesh(sharedBoxGeo, bm.cap1);
     spire.scale.set(sc.rx * 0.62, sc.ry * 1.4, sc.rz * 0.62);
@@ -1046,23 +1068,17 @@ function evalMotion(m, t, out) {
   return out.set(b[0] + dx, b[1] + dy, b[2] + dz);
 }
 
-// Helper: exact tight collision volumes matching buildTerracedRockMass(rx, ry, rz)
-// 1) Flat walkable top plateau cylinder (zero invisible dome above islands!)
-// 2) Hanging under-cliff ellipsoid matching the faceted crags below the slab!
+// Solid shape of a terraced island. terrain.js models its turf and cliff meshes on exactly this:
+// 1) Flat walkable turf disc
+// 2) Lower half of an ellipsoid hanging from the turf (only valid below underCy)
 function getTerracedBounds(cx, cy, cz, rx, ry, rz) {
   const slabH = Math.max(0.85, ry * 0.36);
   const slabY = cy + ry * 0.32;
-  const topY = slabY + slabH * 0.5;
-  const slabBotY = slabY - slabH * 0.5;
-  const underTop = slabY - slabH * 0.35;
-  const underBot = underTop - ry * 1.32;
-  const underCy = (underTop + underBot) * 0.5;
-  const underRy = Math.max(0.6, (underTop - underBot) * 0.5);
   return {
     cx, cz,
-    slabBotY, topY,
+    slabBotY: slabY - slabH * 0.5, topY: slabY + slabH * 0.5,
     slabRx: rx * 1.03, slabRz: rz * 1.03,
-    underCy, underRx: rx * 0.86, underRy, underRz: rz * 0.86,
+    underCy: slabY - slabH * 0.35, underRx: rx * 0.93, underRy: ry * 1.32, underRz: rz * 0.93,
   };
 }
 
@@ -1287,20 +1303,16 @@ class Chunk {
       if (bd.terraced) {
         buildTerracedRockMass(g, bd.r[0], bd.r[1], bd.r[2], bd.variant, this.biome, bm, rockMat, bd.capStyle, bd.hasDetail, false, false);
       } else {
-        const main = new THREE.Mesh(getBoulderGeo(bd.variant), rockMat);
+        const stone = bm[bd.useAltRock ? 'altStone' : 'stone'][pool.indexOf(rockMat)];
+        const main = new THREE.Mesh(getRockGeo(bd.variant), stone);
         main.scale.set(bd.r[0], bd.r[1], bd.r[2]);
         main.castShadow = true; main.receiveShadow = true;
         g.add(main);
         const sgn = bd.variant % 2 === 0 ? 1 : -1;
-        const lobe = new THREE.Mesh(getBoulderGeo((bd.variant + 3) % 6), rockMat);
-        lobe.position.set(sgn * bd.r[0] * 0.46, -bd.r[1] * 0.14, (bd.variant % 3 - 1) * bd.r[2] * 0.34);
-        lobe.scale.set(bd.r[0] * 0.56, bd.r[1] * 0.56, bd.r[2] * 0.56);
-        lobe.castShadow = true; lobe.receiveShadow = true;
-        g.add(lobe);
         if (bd.capStyle && bd.capStyle !== 'none') {
-          const cap = new THREE.Mesh(sharedPlateauGeo, bd.capStyle === 'alt' ? bm.cap2 : bm.cap1);
-          cap.position.set(0, bd.r[1] * 0.52, 0);
-          cap.scale.set(bd.r[0] * 0.86, bd.r[1] * 0.32, bd.r[2] * 0.86);
+          const cap = new THREE.Mesh(getRockCapGeo(bd.variant), bd.capStyle === 'alt' ? bm.turf2 : bm.turf1);
+          cap.scale.set(bd.r[0], bd.r[1], bd.r[2]);
+          cap.castShadow = true; cap.receiveShadow = true;
           g.add(cap);
         }
         if (this.biome.id === 'void') {
@@ -1442,7 +1454,7 @@ class Chunk {
         g.add(glow);
       } else {
         // Moving stone boulder with embedded glowing mineral crystal spikes (no ring!)
-        const rock = new THREE.Mesh(getBoulderGeo(mv.variant), bm.altRocks[mv.variant % bm.altRocks.length]);
+        const rock = new THREE.Mesh(getRockGeo(mv.variant), bm.moverStone[mv.variant % bm.moverStone.length]);
         rock.scale.set(mv.half[0], mv.half[1], mv.half[2]);
         rock.castShadow = true; rock.receiveShadow = true;
         g.add(rock);
@@ -1507,12 +1519,38 @@ class Chunk {
       this.group.add(buildScenicLandmark(sc, this.biome, bm));
     }
 
+    this.buildGroundCover();
+
     return this.group;
+  }
+
+  // All grass, flowers and pebbles in a chunk draw as three instanced batches
+  buildGroundCover() {
+    const kinds = { tuft: [], flower: [], rock: [] };
+    for (const g of this.group.children) {
+      for (const d of g.userData.deco || []) kinds[d.t].push([d, g.position]);
+      delete g.userData.deco;
+    }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
+    for (const [t, list] of Object.entries(kinds)) {
+      if (!list.length) continue;
+      const geo = t === 'tuft' ? getTuftGeo() : t === 'flower' ? getFlowerGeo() : getRockGeo(1);
+      const mesh = new THREE.InstancedMesh(geo, t === 'rock' ? decoRockMat : decoGrassMat, list.length);
+      list.forEach(([d, o], i) => {
+        m.compose(p.set(o.x + d.x, o.y + d.y, o.z + d.z), q.setFromAxisAngle(up, d.r), s.setScalar(d.s));
+        mesh.setMatrixAt(i, m);
+        mesh.setColorAt(i, col.set(d.c));
+      });
+      mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      this.group.add(mesh);
+    }
   }
 
   dispose() {
     this.group.traverse(o => {
-      if (o.geometry && !SHARED_GEOS.has(o.geometry) && !BOULDER_VARIANTS.includes(o.geometry)) {
+      if (o.isInstancedMesh) o.dispose();
+      if (o.geometry && !SHARED_GEOS.has(o.geometry) && !isSharedTerrainGeo(o.geometry)) {
         o.geometry.dispose();
       }
     });
@@ -2401,7 +2439,7 @@ export class World {
       res = { t: best, point, normal, ...meta };
     };
 
-    const testEllipsoid = (cx, cy, cz, rx, ry, rz, meta) => {
+    const testEllipsoid = (cx, cy, cz, rx, ry, rz, meta, maxY = Infinity) => {
       const lx = (ox - cx) / rx, ly = (oy - cy) / ry, lz = (oz - cz) / rz;
       const vx = dx / rx, vy = dy / ry, vz = dz / rz;
       const a = vx * vx + vy * vy + vz * vz;
@@ -2410,7 +2448,7 @@ export class World {
       const disc = b * b - a * c;
       if (disc < 0) return;
       const t = (-b - Math.sqrt(disc)) / a;
-      if (t <= 0.01 || t >= best) return;
+      if (t <= 0.01 || t >= best || oy + dy * t > maxY) return;
       best = t;
       const px = ox + dx * t, py = oy + dy * t, pz = oz + dz * t;
       const normal = new THREE.Vector3((px - cx) / (rx * rx), (py - cy) / (ry * ry), (pz - cz) / (rz * rz)).normalize();
@@ -2522,10 +2560,30 @@ export class World {
       res = { t: best, point, normal, ...meta };
     };
 
+    // Ray vs solid ramp wedge (no more grabbing the empty air above the slope)
+    const testRamp = (rm, meta) => {
+      const len = rm.zEnd - rm.zStart, h = rm.yTop - rm.yBot, hyp = Math.hypot(len, h);
+      const sy = len / hyp, sz = -h / hyp;
+      let tmin = 0, tmax = best, hit = null;
+      for (const [nx, ny, nz, d] of [
+        [0, sy, sz, rm.yBot * sy + rm.zStart * sz], [0, 0, 1, rm.zEnd], [0, -1, 0, -rm.yBot],
+        [1, 0, 0, rm.maxX], [-1, 0, 0, -rm.minX],
+      ]) {
+        const dist = ox * nx + oy * ny + oz * nz - d, den = dx * nx + dy * ny + dz * nz;
+        if (Math.abs(den) < 1e-9) { if (dist > 0) return; continue; }
+        const t = -dist / den;
+        if (den < 0) { if (t > tmin) { tmin = t; hit = [nx, ny, nz]; } } else if (t < tmax) tmax = t;
+        if (tmin > tmax) return;
+      }
+      if (!hit || tmin <= 0.01 || tmin >= best) return;
+      best = tmin;
+      res = { t: best, point: new THREE.Vector3(ox + dx * best, oy + dy * best, oz + dz * best), normal: new THREE.Vector3(...hit), ...meta };
+    };
+
     const testTerraced = (cx, cy, cz, rx, ry, rz, meta) => {
       const tb = getTerracedBounds(cx, cy, cz, rx, ry, rz);
       testCylinderY(tb.cx, tb.cz, tb.slabBotY, tb.topY, tb.slabRx, tb.slabRz, meta);
-      testEllipsoid(tb.cx, tb.underCy, tb.cz, tb.underRx, tb.underRy, tb.underRz, meta);
+      testEllipsoid(tb.cx, tb.underCy, tb.cz, tb.underRx, tb.underRy, tb.underRz, meta, tb.underCy);
     };
 
     for (const ch of this.active.values()) {
@@ -2534,7 +2592,7 @@ export class World {
         testAABB(b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], { kind: b.kind, bodyId: null, holdId: b.holdId || 0 });
       }
       for (const rm of ch.ramps) {
-        testAABB(rm.minX, rm.yBot, rm.zStart, rm.maxX, rm.yTop, rm.zEnd, { kind: 'solid', bodyId: null, holdId: rm.holdId || 0 });
+        testRamp(rm, { kind: 'solid', bodyId: null, holdId: rm.holdId || 0 });
       }
       for (const bd of ch.boulders) {
         const meta = { kind: 'boulder', bodyId: null, holdId: bd.holdId || 0 };
@@ -2766,49 +2824,47 @@ export class World {
     const resolveTerraced = (cx, cy, cz, rx, ry, rz) => {
       const tb = getTerracedBounds(cx, cy, cz, rx, ry, rz);
       resolveCylinderY(tb.cx, tb.cz, tb.slabBotY, tb.topY, tb.slabRx, tb.slabRz, null);
-      resolveEllipsoid(tb.cx, tb.underCy, tb.cz, tb.underRx, tb.underRy, tb.underRz, null);
+      if (p.y < tb.underCy) resolveEllipsoid(tb.cx, tb.underCy, tb.cz, tb.underRx, tb.underRy, tb.underRz, null);
     };
 
+    // Solid wedge: slope, tall back face, both side walls and the floor all push out to the nearest face
     const resolveRamp = (rm) => {
       if (p.x + r < rm.minX || p.x - r > rm.maxX || p.y + r < rm.yBot || p.y - r > rm.yTop || p.z + r < rm.zStart || p.z - r > rm.zEnd) return;
-      const len = rm.zEnd - rm.zStart;
-      const h = rm.yTop - rm.yBot;
-      const hyp = Math.hypot(len, h);
-      // Outward unit normal of the sloped top surface: (0, len/hyp, -h/hyp)
-      const ny = len / hyp, nz = -h / hyp;
-      // Closest point on the finite sloped top rectangle
-      const cx = Math.max(rm.minX, Math.min(p.x, rm.maxX));
-      const tAxis = ((p.z - rm.zStart) * len + (p.y - rm.yBot) * h) / (len * len + h * h);
-      const tClamped = Math.max(0, Math.min(1, tAxis));
-      const cz = rm.zStart + tClamped * len;
-      const cy = rm.yBot + tClamped * h;
-      // Signed distance above the sloped surface
-      const sDist = (p.y - rm.yBot) * ny + (p.z - rm.zStart) * nz;
-      const dx = p.x - cx, dy = p.y - cy, dz = p.z - cz;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      // Push smoothly onto slope whenever sphere touches or sits slightly inside the ramp wedge
-      if (p.x >= rm.minX && p.x <= rm.maxX && p.z >= rm.zStart && p.z <= rm.zEnd && p.y >= rm.yBot && sDist < r) {
-        const pen = r - sDist;
-        p.y += ny * pen;
-        p.z += nz * pen;
-        const vn = v.y * ny + v.z * nz;
-        if (vn < 0) {
-          res.impact = Math.max(res.impact, -vn);
-          v.y -= ny * vn; v.z -= nz * vn;
+      const len = rm.zEnd - rm.zStart, h = rm.yTop - rm.yBot, hyp = Math.hypot(len, h);
+      const sy = len / hyp, sz = -h / hyp; // slope normal
+      const lz = p.z - rm.zStart, ly = p.y - rm.yBot;
+      const dSlope = ly * sy + lz * sz;
+      let nx = 0, ny = 0, nz = 0, pen;
+      if (p.x >= rm.minX && p.x <= rm.maxX && ly >= 0 && lz <= len && dSlope <= 0) {
+        // Centre is inside: leave by the closest face
+        const dist = [-dSlope, len - lz, p.x - rm.minX, rm.maxX - p.x, ly];
+        let f = 0; for (let k = 1; k < 5; k++) if (dist[k] < dist[f]) f = k;
+        if (f === 0) { ny = sy; nz = sz; } else if (f === 1) nz = 1; else if (f === 2) nx = -1; else if (f === 3) nx = 1; else ny = -1;
+        pen = dist[f] + r;
+      } else {
+        // Closest point on the triangular profile, then on the width
+        let cy = ly, cz = lz;
+        if (!(ly >= 0 && lz <= len && dSlope <= 0)) {
+          let bd = Infinity;
+          for (const [ay, az, by, bz] of [[0, 0, h, len], [0, len, h, len], [0, 0, 0, len]]) {
+            const ey = by - ay, ez = bz - az;
+            const t = Math.max(0, Math.min(1, ((ly - ay) * ey + (lz - az) * ez) / (ey * ey + ez * ez)));
+            const qy = ay + ey * t, qz = az + ez * t, dd = (ly - qy) ** 2 + (lz - qz) ** 2;
+            if (dd < bd) { bd = dd; cy = qy; cz = qz; }
+          }
         }
-        res.grounded = true;
-      } else if (d2 < r * r && d2 > 1e-10) {
-        const d = Math.sqrt(d2);
-        const nx = dx / d, ny2 = dy / d, nz2 = dz / d;
-        const pen = r - d;
-        p.x += nx * pen; p.y += ny2 * pen; p.z += nz2 * pen;
-        const vn = v.x * nx + v.y * ny2 + v.z * nz2;
-        if (vn < 0) {
-          res.impact = Math.max(res.impact, -vn);
-          v.x -= nx * vn; v.y -= ny2 * vn; v.z -= nz2 * vn;
-        }
-        if (ny2 > 0.55) res.grounded = true;
+        const dx = p.x - Math.max(rm.minX, Math.min(p.x, rm.maxX)), dy = ly - cy, dz = lz - cz;
+        const d = Math.hypot(dx, dy, dz);
+        if (d >= r || d < 1e-6) return;
+        nx = dx / d; ny = dy / d; nz = dz / d; pen = r - d;
       }
+      p.x += nx * pen; p.y += ny * pen; p.z += nz * pen;
+      const vn = v.x * nx + v.y * ny + v.z * nz;
+      if (vn < 0) {
+        res.impact = Math.max(res.impact, -vn);
+        v.x -= nx * vn; v.y -= ny * vn; v.z -= nz * vn;
+      }
+      if (ny > 0.55) res.grounded = true;
     };
 
     for (let iter = 0; iter < 2; iter++) {
@@ -2834,6 +2890,7 @@ export class World {
           if (ch.biome.id === 'city') {
             const td = getCityTowerDims(sc);
             resolveAABB(sc.x - td.hx, sc.y + td.mistBotY, sc.z - td.hz, sc.x + td.hx, sc.y + td.topY, sc.z + td.hz, 'solid', null);
+            resolveAABB(sc.x - sc.rx * 0.31, sc.y + td.topY, sc.z - sc.rz * 0.31, sc.x + sc.rx * 0.31, sc.y + td.topY + 0.4 + sc.ry * 1.4, sc.z + sc.rz * 0.31, 'solid', null);
           } else {
             resolveTerraced(sc.x, sc.y, sc.z, sc.rx, sc.ry, sc.rz);
           }
