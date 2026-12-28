@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>SWUNG</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+<script src="vendor/peerjs.min.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- ============ MAIN MENU ============ -->
+<div id="menu" class="screen">
+  <div class="menu-card">
+    <h1 class="logo"><span>S</span><span>W</span><span>U</span><span>N</span><span>G</span></h1>
+    <div class="tagline">floppy body. stretchy arms. swing as far as you can!</div>
+
+    <div class="row">
+      <label>Name</label>
+      <input id="nameInput" maxlength="16" spellcheck="false" autocomplete="off">
+      <button id="nameDice" class="small" title="Random name">🎲</button>
+    </div>
+    <button id="btnAppearance" class="big appearance-btn" type="button">
+      ✨ CHANGE APPEARANCE
+      <small id="appearanceSummary">Sky Blue · 🦆 Rubber Duck</small>
+    </button>
+
+    <div id="modePicker" class="mode-picker" role="group" aria-label="Game Mode">
+      <button id="modeEndless" class="mode-btn is-active" type="button" data-mode="endless">🌄 Endless</button>
+      <button id="modeTag" class="mode-btn" type="button" data-mode="tag">🏷️ Tag</button>
+      <button id="modeChallenge" class="mode-btn" type="button" data-mode="challenge">⚡ Challenge</button>
+      <button id="modeHideSeek" class="mode-btn" type="button" data-mode="hideseek">👁️ Hide &amp; Seek</button>
+    </div>
+    <div id="modeDesc" class="mode-desc">Swing endlessly through 7 realms as far as you can!</div>
+
+    <button id="btnSolo" class="big primary">▶ PLAY SOLO <small id="btnSoloSub">instant endless run</small></button>
+    <button id="btnQuick" class="big">⚡ QUICK PLAY <small id="btnQuickSub">public multiplayer course</small></button>
+    <button id="btnCreate" class="big">🏠 CREATE PRIVATE ROOM</button>
+    <div class="row join-row">
+      <input id="codeInput" maxlength="6" placeholder="CODE" spellcheck="false" autocomplete="off">
+      <button id="btnJoin" class="big">JOIN</button>
+    </div>
+    <div class="hint" id="menuHint">Stretch your left &amp; right arms onto boulders, blocks &amp; moving platforms — don't fall into the void!</div>
+  </div>
+</div>
+
+<!-- ============ APPEARANCE CUSTOMIZER ============ -->
+<div id="appearance" class="appearance-overlay hidden" role="dialog" aria-modal="true">
+  <!-- Left: Open Live 3D Interactive Stage -->
+  <div id="appStage" class="app-stage" title="Drag left or right to rotate 360°">
+    <div class="app-stage-top">
+      <span class="app-drag-hint">↔ Drag to Rotate 360°</span>
+      <button id="appSpinBtn" class="app-spin-btn is-active" type="button">⟳ Spin: ON</button>
+    </div>
+    <div class="app-stage-bottom">
+      <div class="app-caption">
+        <div id="appCapTitle" class="app-cap-title">Sky Blue · 🦆 Rubber Duck</div>
+        <div id="appCapDesc" class="app-cap-desc">Glossy yellow bath-time co-pilot.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: Mystery Grid Customizer Panel -->
+  <div class="app-panel">
+    <div class="app-header">
+      <div>
+        <h2>Change Appearance</h2>
+        <div class="app-submeta">
+          <span id="appBestPill" class="app-pill gold">BEST 0m</span>
+          <span id="appCountPill" class="app-pill">7/79 unlocked</span>
+        </div>
+      </div>
+      <button id="appCloseBtn" class="small app-x" type="button" aria-label="Close">✕</button>
+    </div>
+
+    <div class="app-tabs">
+      <button id="appTabColors" class="app-tab is-active" type="button">🎨 Colors</button>
+      <button id="appTabHats" class="app-tab" type="button">🎩 Hats</button>
+    </div>
+
+    <div id="appHoverBar" class="app-hover-bar">
+      <span class="app-hover-icon">✨</span>
+      <span id="appHoverText" class="app-hover-text">Hover an unlocked item to see how you earned it.</span>
+    </div>
+
+    <div id="appList" class="app-list"></div>
+
+    <div class="app-footer">
+      <span class="app-saved-note">✨ Discover mystery unlocks by playing &amp; exploring</span>
+      <button id="appDoneBtn" class="big primary app-done-btn" type="button">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ CONNECTING ============ -->
+<div id="connecting" class="screen hidden">
+  <div class="menu-card center">
+    <div class="spinner"></div>
+    <div id="connectText">Connecting…</div>
+    <button id="btnOffline" class="big hidden">Play solo instead</button>
+    <button id="btnCancelConnect" class="small-wide">Cancel</button>
+  </div>
+</div>
+
+<!-- ============ HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="crownVignette"></div>
+  <div id="freezeVignette"></div>
+  <div id="hnsBlindfold" class="hidden">
+    <div class="bf-card">
+      <div class="bf-icon">🙈</div>
+      <div class="bf-title">YOU ARE THE SEEKER!</div>
+      <div id="bfSub" class="bf-sub">Hiders are hiding in the Void…</div>
+      <div id="bfTimer" class="bf-timer">30s</div>
+    </div>
+  </div>
+  <div id="crownPointer" class="hidden" aria-hidden="true">
+    <div class="cp-arrow"></div>
+    <div class="cp-pill">
+      <span id="cpIcon" class="cp-icon">👑</span>
+      <span id="cpDist" class="cp-dist">0m</span>
+    </div>
+  </div>
+  <div id="leftHud">
+    <div id="roomBox">
+      <div class="room-head">ROOM <b id="roomCode">SOLO</b></div>
+      <button id="btnInvite">📋 Copy Invite</button>
+      <div id="playerList"></div>
+    </div>
+    <div id="tagScoreboard" class="hidden">
+      <div class="sb-head">🏆 SCOREBOARD</div>
+      <div id="tagScoreboardList"></div>
+    </div>
+    <div id="hnsScoreboard" class="hidden">
+      <div class="sb-head hns-head">👁️ HIDE &amp; SEEK BOARD</div>
+      <div class="hns-cols"><span>PLAYER</span><span class="hns-c-r"><span>🏆 WINS</span><span>⏱ HIDING</span></span></div>
+      <div id="hnsScoreboardList"></div>
+      <div id="hnsBoardSummary" class="hns-summary"></div>
+    </div>
+  </div>
+
+  <div id="topCenter">
+    <div id="distWrap">
+      <span id="distNum">0</span><span id="distUnit" class="unit">m</span>
+    </div>
+    <div id="metaRow">
+      <span id="stageBadge">I · SUNLIT CANYON</span>
+      <span id="bestBadge">BEST <b>0m</b></span>
+      <span id="speedBadge">0 m/s</span>
+    </div>
+  </div>
+
+  <div id="feed"></div>
+  <div id="bigText"></div>
+  <div id="subBanner"></div>
+
+  <div id="crosshair">
+    <div class="ch-l"></div>
+    <div class="ch-r"></div>
+    <div class="ch-dot"></div>
+  </div>
+
+  <div id="controlsHint">
+    <b>L-Click / Q</b> left arm &nbsp; <b>R-Click / E</b> right arm &nbsp; <b>WASD</b> steer &nbsp; <b>Space</b> jump / reel &nbsp; <b>Shift</b> slack &nbsp; <b>H</b> horn &nbsp; <b>R</b> restart &nbsp; <b>Esc</b> menu
+    <div class="sub">Your arms stretch until they hit something, then lock at that length. Don't fall!</div>
+  </div>
+  <div id="clickToPlay" class="hidden">Click to look around &amp; swing</div>
+  <button id="btnPauseMobile" class="hidden">☰</button>
+</div>
+
+<!-- ============ TOUCH CONTROLS ============ -->
+<div id="touch" class="hidden move-stick">
+  <div id="tTilt" class="tilt-pill"><div class="tilt-track"><div id="tTiltDot"></div></div><small id="tTiltLabel">TILT</small></div>
+  <div id="stickBase"><div id="stickKnob"></div><span class="stick-label">MOVE</span></div>
+  <div id="tWireL" class="tbtn wire">L</div>
+  <div id="tWireR" class="tbtn wire">R</div>
+  <div id="tJump" class="tbtn">⤒</div>
+  <div id="tReel" class="tbtn">⟲<small>reel</small></div>
+  <div id="tHonk" class="tbtn small">📯</div>
+</div>
+
+<!-- ============ PAUSE ============ -->
+<div id="pause" class="screen hidden">
+  <div class="menu-card">
+    <h2>Paused</h2>
+    <div class="pause-grid">
+      <div class="pause-actions">
+        <button id="btnResume" class="big primary">Resume</button>
+        <button id="btnRestart" class="big">↺ Restart from 0m (R)</button>
+        <button id="btnRestartAll" class="big hidden">⏮ Restart Stage 1</button>
+        <button id="btnNewCourse" class="big">🎲 New Course Seed</button>
+        <button id="btnInvite2" class="big">📋 Copy Invite</button>
+        <button id="btnLeave" class="big danger">Back to menu</button>
+      </div>
+      <div class="pause-settings">
+        <div class="row"><label>Look sensitivity</label><input type="range" id="sens" min="0.2" max="3" step="0.05" value="1"></div>
+        <div class="row"><label>Volume</label><input type="range" id="vol" min="0" max="1" step="0.05" value="0.7"></div>
+        <div class="row"><label>Music</label><input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.55"></div>
+        <div class="row"><label>Invert Y</label><input type="checkbox" id="invertY"></div>
+        <div class="row"><label>Mobile walk</label>
+          <div class="seg-group" role="group" aria-label="Mobile walk mode">
+            <button id="btnWalkStick" class="seg-btn is-active" type="button">Joystick</button>
+            <button id="btnWalkTilt" class="seg-btn" type="button">Tilt</button>
+          </div>
+        </div>
+        <div id="walkModeHint" class="pause-subhint">Joystick walks · Drag screen to aim</div>
+        <div class="row hidden" id="invertTiltRow"><label>Invert tilt</label><input type="checkbox" id="invertTilt"></div>
+        <div class="row"><label>Mobile layout</label>
+          <div class="seg-group" role="group" aria-label="Mobile layout side">
+            <button id="btnSideLeft" class="seg-btn is-active" type="button">Stick Left</button>
+            <button id="btnSideRight" class="seg-btn" type="button">Stick Right</button>
+          </div>
+        </div>
+        <div class="row"><label>Touch controls</label><input type="checkbox" id="forceTouch"></div>
+        <div class="row"><label>Hide personal best</label><input type="checkbox" id="hideBest"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="popups"></div>
+<div id="achBanner" class="ach-banner hidden" aria-live="polite">
+  <div id="achBannerIcons" class="ach-icons"></div>
+  <div class="ach-body">
+    <div class="ach-kicker">✨ MYSTERY UNLOCK!</div>
+    <div id="achBannerTitle" class="ach-title">Blast Off!</div>
+    <div id="achBannerSub" class="ach-sub">Unlocked Rocket Orange &amp; Astro Helmet</div>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
