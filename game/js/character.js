@@ -248,18 +248,6 @@ function smileLipBot(u) {
   return smileLipTop(u) - 0.192 * env;
 }
 
-// Rounded clay lip following the mouth outline, so the mouth reads as carved into the face
-let sharedLipGeo = null;
-function getLipGeo() {
-  if (sharedLipGeo) return sharedLipGeo;
-  const zO = getBeanFrontZ(0, MOUTH_ORIGIN_Y), pts = [];
-  const push = (u, y) => { const x = u * SMILE_W; pts.push(new THREE.Vector3(x, y, getBeanFrontZ(x, MOUTH_ORIGIN_Y + y) - zO + 0.004)); };
-  for (let i = 0; i < 20; i++) { const u = -Math.cos(i / 20 * Math.PI); push(u, smileLipTop(u)); }
-  for (let i = 0; i < 20; i++) { const u = Math.cos(i / 20 * Math.PI); push(u, smileLipBot(u)); }
-  sharedLipGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), 72, 0.0135, 8, true);
-  return sharedLipGeo;
-}
-
 function getSmileGeo() {
   if (sharedSmileGeo) return sharedSmileGeo;
   sharedSmileGeo = buildCurvedFacePatch(
@@ -2328,8 +2316,7 @@ export class Avatar {
     this.smileGroup = new THREE.Group();
     const smileCavity = new THREE.Mesh(getSmileGeo(), mouthInsideMat);
     const smileTongue = new THREE.Mesh(getSmileTongueGeo(), tongueMat);
-    const lip = new THREE.Mesh(getLipGeo(), mainClay);
-    this.smileGroup.add(smileCavity, smileTongue, lip);
+    this.smileGroup.add(smileCavity, smileTongue);
     this.mouthGroup.add(this.smileGroup);
 
     this.shockMouth = new THREE.Group();
